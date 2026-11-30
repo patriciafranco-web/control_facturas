@@ -50,7 +50,7 @@
     .kpi strong { font-size: 1.35rem; display: block; }
     .kpi .sub { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
 
-    .layout { display: grid; grid-template-columns: 380px 1fr; gap: 20px; align-items: start; }
+    .layout { display: grid; grid-template-columns: 390px 1fr; gap: 20px; align-items: start; }
     @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
 
     .panel {
@@ -62,6 +62,20 @@
     .tipo-btn { padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-2); color: var(--muted); }
     .tipo-btn.active-compra { background: rgba(239, 68, 68, 0.18); border-color: var(--red); color: #fca5a5; }
     .tipo-btn.active-venta { background: rgba(16, 185, 129, 0.18); border-color: var(--green); color: #6ee7b7; }
+
+    .ai-box {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px dashed var(--accent);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+    .ai-status {
+      font-size: 0.82rem;
+      margin-top: 8px;
+      color: var(--accent);
+      min-height: 18px;
+    }
 
     .field { margin-bottom: 11px; }
     .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
@@ -147,6 +161,14 @@
             <button type="button" id="btnVenta" class="tipo-btn" onclick="setTipo('venta')">Venta</button>
           </div>
 
+          <div class="ai-box">
+            <div class="field" style="margin-bottom: 0;">
+              <label style="color: var(--text); font-weight: 600;">Subir foto o PDF (lectura automática)</label>
+              <input type="file" name="imagen" id="imagenInput" accept="image/*,.pdf,application/pdf" onchange="leerFacturaIA()" />
+            </div>
+            <div class="ai-status" id="aiStatus">Seleccioná una imagen o PDF para autocompletar los datos.</div>
+          </div>
+
           <div class="grid-2">
             <div class="field">
               <label>Fecha</label>
@@ -154,7 +176,7 @@
             </div>
             <div class="field">
               <label>N.º de Factura</label>
-              <input type="text" name="nro_factura" placeholder="001-001-0001234" />
+              <input type="text" name="nro_factura" id="nroFacturaInput" placeholder="001-001-0001234" />
             </div>
           </div>
 
@@ -165,7 +187,7 @@
             </div>
             <div class="field">
               <label>RUC</label>
-              <input type="text" name="ruc" placeholder="80012345-6" />
+              <input type="text" name="ruc" id="rucInput" placeholder="80012345-6" />
             </div>
           </div>
 
@@ -191,13 +213,8 @@
           </div>
 
           <div class="field">
-            <label>Foto o PDF de la factura</label>
-            <input type="file" name="imagen" id="imagenInput" accept="image/*,.pdf,application/pdf" />
-          </div>
-
-          <div class="field">
             <label>Observación (opcional)</label>
-            <input type="text" name="observacion" placeholder="Ej: Combustible, insumos, servicio..." />
+            <input type="text" name="observacion" id="obsInput" placeholder="Ej: Combustible, insumos, servicio..." />
           </div>
 
           <button type="submit" class="btn-green" style="width: 100%; padding: 11px;">Guardar Comprobante</button>
@@ -266,6 +283,47 @@
       document.getElementById("btnCompra").className = "tipo-btn" + (tipo === "compra" ? " active-compra" : "");
       document.getElementById("btnVenta").className = "tipo-btn" + (tipo === "venta" ? " active-venta" : "");
       document.getElementById("lblEntidad").textContent = tipo === "compra" ? "Proveedor" : "Cliente";
+    }
+
+    async function leerFacturaIA() {
+      const fileInput = document.getElementById("imagenInput");
+      const statusEl = document.getElementById("aiStatus");
+      if (!fileInput.files.length) return;
+
+      statusEl.style.color = "var(--amber)";
+      statusEl.textContent = "Leyendo comprobante con IA...";
+
+      const fd = new FormData();
+      fd.append("archivo", fileInput.files[0]);
+      fd.append("tipo", document.getElementById("tipoInput").value);
+
+      try {
+        const res = await fetch("/api/leer-factura", { method: "POST", body: fd });
+        const data = await res.json();
+
+        if (!res.ok) {
+          statusEl.style.color = "var(--red)";
+          statusEl.textContent = data.error || "No se pudo leer automáticamente.";
+          return;
+        }
+
+        const d = data.datos;
+        if (d.fecha) document.getElementById("fechaInput").value = d.fecha;
+        if (d.entidad) document.getElementById("entidadInput").value = d.entidad;
+        if (d.ruc) document.getElementById("rucInput").value = d.ruc;
+        if (d.nro_factura) document.getElementById("nroFacturaInput").value = d.nro_factura;
+        document.getElementById("g10").value = d.gravada_10 || 0;
+        document.getElementById("g5").value = d.gravada_5 || 0;
+        document.getElementById("exenta").value = d.exenta || 0;
+        if (d.observacion) document.getElementById("obsInput").value = d.observacion;
+
+        actualizarCalculo();
+        statusEl.style.color = "var(--green)";
+        statusEl.textContent = `Datos cargados con ${data.motor || "IA"}. Verificá y presioná Guardar.`;
+      } catch (err) {
+        statusEl.style.color = "var(--red)";
+        statusEl.textContent = "Error de conexión al leer el comprobante.";
+      }
     }
 
     function actualizarCalculo() {
@@ -373,6 +431,8 @@
       document.getElementById("fechaInput").value = `${yyyy}-${mm}-${dd}`;
       setTipo(formData.get("tipo"));
       actualizarCalculo();
+      document.getElementById("aiStatus").style.color = "var(--accent)";
+      document.getElementById("aiStatus").textContent = "Seleccioná una imagen o PDF para autocompletar los datos.";
       cargarDatos();
     });
 
