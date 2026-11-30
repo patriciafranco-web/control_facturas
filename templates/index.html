@@ -1,229 +1,402 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Juegos Patri - Gran Sorteo Mesa de Billar</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control de Facturas & IVA</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+    .container { max-width: 1180px; margin: 0 auto; }
+
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0; font-size: 1.4rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+    input, select, button {
+      background: var(--card-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 9px 12px; font-size: 0.92rem;
+    }
+    button { cursor: pointer; font-weight: 600; transition: opacity .15s; }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: var(--accent); color: #0b1120; border: none; }
+    .btn-green { background: var(--green); color: #052e16; border: none; }
+    .btn-danger { background: transparent; color: var(--red); border: 1px solid var(--red); padding: 5px 9px; font-size: 0.8rem; }
+    .btn-outline { background: transparent; border: 1px solid var(--accent); color: var(--accent); }
+
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-bottom: 22px;
+    }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .kpi small { color: var(--muted); display: block; margin-bottom: 6px; font-size: 0.82rem; }
+    .kpi strong { font-size: 1.35rem; display: block; }
+    .kpi .sub { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
+
+    .layout { display: grid; grid-template-columns: 380px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+    }
+    .panel h2 { margin: 0 0 14px 0; font-size: 1.1rem; }
+
+    .tipo-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+    .tipo-btn { padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--card-2); color: var(--muted); }
+    .tipo-btn.active-compra { background: rgba(239, 68, 68, 0.18); border-color: var(--red); color: #fca5a5; }
+    .tipo-btn.active-venta { background: rgba(16, 185, 129, 0.18); border-color: var(--green); color: #6ee7b7; }
+
+    .field { margin-bottom: 11px; }
+    .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    .field input { width: 100%; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+
+    .calc-box {
+      background: var(--card-2); border-radius: 8px; padding: 10px 12px;
+      margin: 12px 0; font-size: 0.85rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+    }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    .tab-group { display: flex; gap: 6px; }
+    .tab { padding: 6px 12px; font-size: 0.85rem; background: var(--card-2); color: var(--muted); border: 1px solid var(--border); }
+    .tab.active { background: var(--accent); color: #0b1120; border-color: var(--accent); }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; }
+    .num { text-align: right; white-space: nowrap; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; }
+    .b-compra { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .b-venta { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+
+    .modal {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.82);
+      z-index: 50; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal.open { display: flex; }
+    .modal-content {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      max-width: 90vw; max-height: 90vh; padding: 14px; text-align: center;
+    }
+    .modal-content img { max-width: 100%; max-height: 76vh; border-radius: 8px; }
+  </style>
 </head>
-<body class="bg-[#0f172a] text-slate-100 min-h-screen flex flex-col items-center justify-center p-4 md:p-6 font-sans">
-    
-    <header class="text-center mb-6 relative w-full max-w-5xl">
-        <a href="/admin" class="absolute right-0 top-0 bg-slate-800 hover:bg-slate-700 text-xs font-bold px-3 py-1.5 rounded-xl transition text-amber-400 border border-slate-700 shadow">
-            🔒 Admin
-        </a>
-        <h1 class="text-2xl md:text-3xl font-black text-amber-400">Juegos Patri 🍀</h1>
-        <p class="text-xs md:text-sm text-slate-400 italic mt-1">"Gran Sorteo Mesa de Billar + Edición Juegos Locos 24/7"</p>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Control de Facturas & IVA</h1>
+      </div>
+      <div class="controls">
+        <input type="month" id="filtroMes" />
+        <button class="btn-outline" onclick="descargarPDF('compra')">PDF Compras</button>
+        <button class="btn-primary" onclick="descargarPDF('todos')">PDF Completo</button>
+      </div>
     </header>
 
-    <div class="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        
-        <!-- FLYER Y PROGRESO -->
-        <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4">
-            <div class="flex items-center justify-center space-x-2 text-amber-400 font-bold text-sm">
-                <span>🎱</span>
-                <span id="tituloSorteoHeader">Gran Sorteo Mesa de Billar</span>
-            </div>
-            
-            <div class="w-full rounded-xl overflow-hidden border border-slate-700 shadow-lg bg-black">
-                <img id="imgFlyer" src="{{ url_for('static', filename='flyer_sorteo.jpeg') }}" alt="Flyer Sorteo" class="w-full h-auto object-cover">
-            </div>
+    <section class="kpis">
+      <div class="kpi">
+        <small>Total Ventas</small>
+        <strong id="kpiVentas" style="color: var(--green);">Gs. 0</strong>
+        <div class="sub" id="kpiVentasSub">0 comprobantes | Débito IVA: Gs. 0</div>
+      </div>
+      <div class="kpi">
+        <small>Total Compras</small>
+        <strong id="kpiCompras" style="color: var(--red);">Gs. 0</strong>
+        <div class="sub" id="kpiComprasSub">0 comprobantes | Crédito IVA: Gs. 0</div>
+      </div>
+      <div class="kpi">
+        <small>Balance Neto (Ventas − Compras)</small>
+        <strong id="kpiBalance">Gs. 0</strong>
+        <div class="sub">Resultado del período seleccionado</div>
+      </div>
+      <div class="kpi">
+        <small id="kpiIvaTitulo">Control IVA (Débito − Crédito)</small>
+        <strong id="kpiIva" style="color: var(--amber);">Gs. 0</strong>
+        <div class="sub" id="kpiIvaSub">IVA 10% + IVA 5%</div>
+      </div>
+    </section>
 
-            <!-- BARRA DE PROGRESO EN VIVO (EFECTO ESCASEZ) -->
-            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
-                <div class="flex justify-between text-xs font-semibold">
-                    <span class="text-slate-400">🔥 Cupos Ocupados</span>
-                    <span id="txtProgreso" class="text-amber-400">0 / 5,000</span>
-                </div>
-                <div class="w-full bg-slate-800 h-3 rounded-full overflow-hidden">
-                    <div id="barraProgreso" class="bg-amber-500 h-full w-0 transition-all duration-500"></div>
-                </div>
-                <p class="text-[11px] text-center text-slate-400">¡Apúrate! Los números se están agotando rápido.</p>
+    <div class="layout">
+      <!-- Formulario de carga -->
+      <div class="panel">
+        <h2>Nuevo Comprobante</h2>
+        <form id="formComprobante">
+          <input type="hidden" name="tipo" id="tipoInput" value="compra" />
+          <div class="tipo-switch">
+            <button type="button" id="btnCompra" class="tipo-btn active-compra" onclick="setTipo('compra')">Compra</button>
+            <button type="button" id="btnVenta" class="tipo-btn" onclick="setTipo('venta')">Venta</button>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label>Fecha</label>
+              <input type="date" name="fecha" id="fechaInput" required />
             </div>
+            <div class="field">
+              <label>N.º de Factura</label>
+              <input type="text" name="nro_factura" placeholder="001-001-0001234" />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label id="lblEntidad">Proveedor</label>
+              <input type="text" name="entidad" id="entidadInput" required placeholder="Nombre o Razón Social" />
+            </div>
+            <div class="field">
+              <label>RUC</label>
+              <input type="text" name="ruc" placeholder="80012345-6" />
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label>Grav. 10% (Gs.)</label>
+              <input type="number" name="gravada_10" id="g10" min="0" value="0" oninput="actualizarCalculo()" />
+            </div>
+            <div class="field">
+              <label>Grav. 5% (Gs.)</label>
+              <input type="number" name="gravada_5" id="g5" min="0" value="0" oninput="actualizarCalculo()" />
+            </div>
+            <div class="field">
+              <label>Exenta (Gs.)</label>
+              <input type="number" name="exenta" id="exenta" min="0" value="0" oninput="actualizarCalculo()" />
+            </div>
+          </div>
+
+          <div class="calc-box">
+            <span>Total: <b id="prevTotal">Gs. 0</b></span>
+            <span>IVA 10%: <b id="prevIva10">Gs. 0</b></span>
+            <span>IVA 5%: <b id="prevIva5">Gs. 0</b></span>
+          </div>
+
+          <div class="field">
+            <label>Foto o PDF de la factura</label>
+            <input type="file" name="imagen" id="imagenInput" accept="image/*,.pdf,application/pdf" />
+          </div>
+
+          <div class="field">
+            <label>Observación (opcional)</label>
+            <input type="text" name="observacion" placeholder="Ej: Combustible, insumos, servicio..." />
+          </div>
+
+          <button type="submit" class="btn-green" style="width: 100%; padding: 11px;">Guardar Comprobante</button>
+        </form>
+      </div>
+
+      <!-- Listado -->
+      <div class="panel">
+        <div class="tabs">
+          <div class="tab-group">
+            <button class="tab active" data-tipo="todos" onclick="cambiarTab('todos', this)">Todos</button>
+            <button class="tab" data-tipo="compra" onclick="cambiarTab('compra', this)">Compras</button>
+            <button class="tab" data-tipo="venta" onclick="cambiarTab('venta', this)">Ventas</button>
+          </div>
+          <input type="text" id="buscador" placeholder="Buscar proveedor, cliente o n.º..." oninput="renderTabla()" />
         </div>
 
-        <!-- FORMULARIO DE COMPRA -->
-        <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
-            <div class="border-b border-slate-800 pb-3">
-                <h2 class="text-lg font-black text-amber-400 flex items-center space-x-2">
-                    <span>🎟️</span>
-                    <span>Asegurar Mis Boletos</span>
-                </h2>
-                <p class="text-xs text-slate-400 mt-1">Costo por boleta: <span id="precioBoletoTxt" class="text-emerald-400 font-bold">Gs. 1.000</span></p>
-            </div>
-
-            <form id="formCompra" class="space-y-4">
-                <input type="hidden" id="selectSorteo" value="1">
-
-                <div>
-                    <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">Nombre Completo</label>
-                    <input type="text" id="nombre" required placeholder="Ej: Juan Pérez" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                </div>
-
-                <div>
-                    <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">Cédula de Identidad</label>
-                    <input type="text" id="cedula" required placeholder="Ej: 1234567" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                </div>
-
-                <div>
-                    <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">Teléfono / WhatsApp</label>
-                    <input type="text" id="telefono" required placeholder="Ej: 0981123456" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                </div>
-
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">Cantidad de Boletos</label>
-                        <input type="number" id="cantidad" min="1" value="5" onchange="actualizarTotal()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold text-amber-400">
-                    </div>
-                    <div>
-                        <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">¿Quién te recomendó? (Opcional)</label>
-                        <input type="text" id="vendedor" placeholder="Ej: Carlos / Local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                    </div>
-                </div>
-
-                <!-- DATOS DE PAGO BNF -->
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-sm text-slate-300 space-y-2">
-                    <p class="font-bold text-amber-400">🏦 Datos para la Transferencia (BNF):</p>
-                    <div class="bg-slate-900 p-2.5 rounded-lg border border-slate-800 text-xs font-mono text-emerald-400 space-y-1">
-                        <p>🔸 Banco: <span class="text-white">BNF (Banco Nacional de Fomento)</span></p>
-                        <p>🔸 Titular: <span class="text-white">Patricia Franco</span></p>
-                        <p>🔸 Nro / Celular: <span class="text-white">+595 987 531 881</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-center">
-                    <span class="text-xs text-slate-400 uppercase tracking-widest block mb-1">Total a Pagar</span>
-                    <span id="totalPagarGs" class="text-xl font-black text-amber-400">Gs. 5.000</span>
-                </div>
-
-                <button type="submit" id="btnReservar" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-4 rounded-xl transition shadow-lg text-sm md:text-base tracking-wide">
-                    1. Reservar Mis Números
-                </button>
-            </form>
-
-            <!-- SUBIR COMPROBANTE -->
-            <div id="seccionSubirComprobante" class="hidden bg-slate-950 p-5 rounded-xl border border-emerald-500/40 space-y-4">
-                <div class="text-center space-y-1">
-                    <p class="text-emerald-400 font-bold text-sm">🎉 ¡Números Reservados con Éxito!</p>
-                    <p id="textoRangoAsignado" class="text-xs text-amber-400 font-mono"></p>
-                    <p class="text-xs text-slate-400">Adjunta tu comprobante del BNF para validar tu participación en los Juegos Locos.</p>
-                </div>
-                <div>
-                    <label class="block text-xs uppercase font-semibold text-amber-400 mb-1">📸 Foto del Comprobante BNF</label>
-                    <input type="file" id="inputComprobante" accept="image/*" class="w-full text-xs text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-slate-800 file:text-amber-400 cursor-pointer">
-                </div>
-                <button onclick="enviarComprobante()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl transition shadow-lg text-sm">
-                    2. Enviar Comprobante y Finalizar
-                </button>
-            </div>
-
-            <div id="resultadoCompra" class="mt-4 text-center text-sm font-semibold"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Tipo</th>
+                <th>Proveedor / Cliente</th>
+                <th class="num">IVA</th>
+                <th class="num">Total</th>
+                <th>Archivo</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="tbodyComprobantes"></tbody>
+          </table>
         </div>
-
+      </div>
     </div>
+  </div>
 
-    <script>
-        let precioActualBoleto = 1000;
-        let limiteBoletosGlobal = 5000;
-        let loteGeneradoId = null;
+  <!-- Modal vista previa foto -->
+  <div class="modal" id="modalImg" onclick="cerrarModal()">
+    <div class="modal-content" onclick="event.stopPropagation()">
+      <img id="imgPreview" src="" alt="Factura" />
+      <div style="margin-top: 10px;">
+        <button class="btn-primary" onclick="cerrarModal()">Cerrar</button>
+      </div>
+    </div>
+  </div>
 
-        async function cargarSorteos() {
-            try {
-                const res = await fetch('/api/sorteos');
-                const data = await res.json();
-                if (data.sorteos && data.sorteos.length > 0) {
-                    const sorteo = data.sorteos[0];
-                    document.getElementById('selectSorteo').value = sorteo.id;
-                    document.getElementById('tituloSorteoHeader').innerText = sorteo.titulo;
-                    precioActualBoleto = sorteo.precio;
-                    limiteBoletosGlobal = sorteo.limite_boletos;
-                    document.getElementById('precioBoletoTxt').innerText = `Gs. ${sorteo.precio.toLocaleString()}`;
-                    
-                    // Actualizar barra de progreso
-                    const vendidos = sorteo.boletos_vendidos || 0;
-                    const porcentaje = Math.min(100, (vendidos / limiteBoletosGlobal) * 100);
-                    document.getElementById('txtProgreso').innerText = `${vendidos.toLocaleString()} / ${limiteBoletosGlobal.toLocaleString()}`;
-                    document.getElementById('barraProgreso').style.width = `${porcentaje}%`;
+  <script>
+    let comprobantesCache = [];
+    let tabActual = "todos";
 
-                    actualizarTotal();
-                }
-            } catch (e) { console.error(e); }
+    const gs = (n) => "Gs. " + Math.round(Number(n || 0)).toLocaleString("es-PY");
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+
+    const hoy = new Date();
+    const yyyy = hoy.getFullYear();
+    const mm = String(hoy.getMonth() + 1).padStart(2, "0");
+    const dd = String(hoy.getDate()).padStart(2, "0");
+    document.getElementById("fechaInput").value = `${yyyy}-${mm}-${dd}`;
+    document.getElementById("filtroMes").value = `${yyyy}-${mm}`;
+
+    document.getElementById("filtroMes").addEventListener("change", cargarDatos);
+
+    function setTipo(tipo) {
+      document.getElementById("tipoInput").value = tipo;
+      document.getElementById("btnCompra").className = "tipo-btn" + (tipo === "compra" ? " active-compra" : "");
+      document.getElementById("btnVenta").className = "tipo-btn" + (tipo === "venta" ? " active-venta" : "");
+      document.getElementById("lblEntidad").textContent = tipo === "compra" ? "Proveedor" : "Cliente";
+    }
+
+    function actualizarCalculo() {
+      const g10 = Number(document.getElementById("g10").value || 0);
+      const g5 = Number(document.getElementById("g5").value || 0);
+      const ex = Number(document.getElementById("exenta").value || 0);
+      document.getElementById("prevTotal").textContent = gs(g10 + g5 + ex);
+      document.getElementById("prevIva10").textContent = gs(g10 > 0 ? Math.round(g10 / 11) : 0);
+      document.getElementById("prevIva5").textContent = gs(g5 > 0 ? Math.round(g5 / 21) : 0);
+    }
+
+    function cambiarTab(tipo, btn) {
+      tabActual = tipo;
+      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+      btn.classList.add("active");
+      cargarDatos();
+    }
+
+    async function cargarDatos() {
+      const mes = document.getElementById("filtroMes").value;
+      const res = await fetch(`/api/comprobantes?mes=${encodeURIComponent(mes)}&tipo=${tabActual}`);
+      const data = await res.json();
+      comprobantesCache = data.comprobantes;
+
+      const r = data.resumen;
+      document.getElementById("kpiVentas").textContent = gs(r.total_ventas);
+      document.getElementById("kpiVentasSub").textContent = `${r.cant_ventas} comprobantes | Débito IVA: ${gs(r.debito_fiscal)}`;
+
+      document.getElementById("kpiCompras").textContent = gs(r.total_compras);
+      document.getElementById("kpiComprasSub").textContent = `${r.cant_compras} comprobantes | Crédito IVA: ${gs(r.credito_fiscal)}`;
+
+      const balEl = document.getElementById("kpiBalance");
+      balEl.textContent = gs(r.balance_neto);
+      balEl.style.color = r.balance_neto >= 0 ? "var(--green)" : "var(--red)";
+
+      const ivaEl = document.getElementById("kpiIva");
+      const ivaTit = document.getElementById("kpiIvaTitulo");
+      if (r.saldo_iva >= 0) {
+        ivaTit.textContent = "IVA a Pagar (Débito > Crédito)";
+        ivaEl.textContent = gs(r.saldo_iva);
+        ivaEl.style.color = "var(--amber)";
+      } else {
+        ivaTit.textContent = "Saldo IVA a Favor (Crédito > Débito)";
+        ivaEl.textContent = gs(Math.abs(r.saldo_iva));
+        ivaEl.style.color = "var(--accent)";
+      }
+
+      renderTabla();
+    }
+
+    function renderTabla() {
+      const q = document.getElementById("buscador").value.toLowerCase().trim();
+      const filtrados = comprobantesCache.filter((c) =>
+        `${c.entidad} ${c.ruc} ${c.nro_factura} ${c.observacion}`.toLowerCase().includes(q)
+      );
+
+      const tbody = document.getElementById("tbodyComprobantes");
+      if (!filtrados.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--muted); padding:24px;">Sin comprobantes en este período.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtrados.map((c) => {
+        const ivaTotal = c.iva_10 + c.iva_5;
+        const badge = c.tipo === "compra"
+          ? `<span class="badge b-compra">COMPRA</span>`
+          : `<span class="badge b-venta">VENTA</span>`;
+
+        let btnArchivo = `<span style="color:var(--muted); font-size:0.8rem;">—</span>`;
+        if (c.imagen) {
+          if (c.imagen.toLowerCase().endsWith(".pdf")) {
+            btnArchivo = `<button class="btn-outline" style="padding:4px 8px; font-size:0.78rem;" onclick="window.open('/uploads/${encodeURIComponent(c.imagen)}', '_blank')">PDF</button>`;
+          } else {
+            btnArchivo = `<button class="btn-outline" style="padding:4px 8px; font-size:0.78rem;" onclick="verFoto('/uploads/${encodeURIComponent(c.imagen)}')">Foto</button>`;
+          }
         }
 
-        function actualizarTotal() {
-            const cantidad = parseInt(document.getElementById('cantidad').value) || 1;
-            const totalGs = precioActualBoleto * cantidad;
-            document.getElementById('totalPagarGs').innerText = `Gs. ${totalGs.toLocaleString()}`;
-        }
+        return `
+          <tr>
+            <td style="white-space:nowrap;">${esc(c.fecha)}</td>
+            <td>${badge}</td>
+            <td>
+              <b>${esc(c.entidad)}</b><br/>
+              <small style="color:var(--muted);">${esc(c.nro_factura || "Sin n.º")} ${c.ruc ? "· RUC " + esc(c.ruc) : ""}</small>
+            </td>
+            <td class="num" style="color:var(--muted);">${gs(ivaTotal)}</td>
+            <td class="num"><b>${gs(c.total)}</b></td>
+            <td>${btnArchivo}</td>
+            <td><button class="btn-danger" onclick="eliminar(${c.id})">✕</button></td>
+          </tr>
+        `;
+      }).join("");
+    }
 
-        document.getElementById('formCompra').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const resDiv = document.getElementById('resultadoCompra');
-            resDiv.className = "mt-4 text-center text-sm font-semibold text-amber-400";
-            resDiv.innerText = "Reservando números...";
+    document.getElementById("formComprobante").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const formData = new FormData(e.target);
+      const res = await fetch("/api/comprobantes", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Error al guardar");
+        return;
+      }
+      e.target.reset();
+      document.getElementById("fechaInput").value = `${yyyy}-${mm}-${dd}`;
+      setTipo(formData.get("tipo"));
+      actualizarCalculo();
+      cargarDatos();
+    });
 
-            const res = await fetch('/api/comprar', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    sorteo_id: document.getElementById('selectSorteo').value,
-                    nombre: document.getElementById('nombre').value,
-                    cedula: document.getElementById('cedula').value,
-                    telefono: document.getElementById('telefono').value,
-                    cantidad: parseInt(document.getElementById('cantidad').value),
-                    vendedor: document.getElementById('vendedor').value,
-                    metodo_pago: "Transferencia BNF",
-                    detalle_pago: "BNF Patricia Franco"
-                })
-            });
-            const data = await res.json();
-            
-            if(res.ok) {
-                loteGeneradoId = data.lote_id;
-                document.getElementById('textoRangoAsignado').innerText = `Tus números asignados son: ${data.rango}`;
-                document.getElementById('formCompra').classList.add('hidden');
-                document.getElementById('seccionSubirComprobante').classList.remove('hidden');
-                resDiv.innerText = "";
-            } else {
-                resDiv.className = "mt-4 text-center text-sm font-semibold text-rose-400";
-                resDiv.innerText = data.error;
-            }
-        });
+    async function eliminar(id) {
+      if (!confirm("¿Eliminar este comprobante y su archivo?")) return;
+      await fetch(`/api/comprobantes/${id}`, { method: "DELETE" });
+      cargarDatos();
+    }
 
-        async function enviarComprobante() {
-            const fileInput = document.getElementById('inputComprobante');
-            const resDiv = document.getElementById('resultadoCompra');
+    function verFoto(url) {
+      document.getElementById("imgPreview").src = url;
+      document.getElementById("modalImg").classList.add("open");
+    }
 
-            if (fileInput.files.length === 0) { alert("Adjunta tu comprobante."); return; }
+    function cerrarModal() {
+      document.getElementById("modalImg").classList.remove("open");
+    }
 
-            const file = fileInput.files[0];
-            const reader = new FileReader();
-            reader.readAsDataURL(file);
-            await new Promise((resolve) => { reader.onload = resolve; });
-            const imagenBase64 = reader.result;
+    function descargarPDF(tipo) {
+      const mes = document.getElementById("filtroMes").value;
+      window.location.href = `/exportar-pdf?mes=${encodeURIComponent(mes)}&tipo=${tipo}`;
+    }
 
-            resDiv.className = "mt-4 text-center text-sm font-semibold text-amber-400";
-            resDiv.innerText = "Subiendo comprobante...";
-
-            const res = await fetch('/api/subir-comprobante', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ lote_id: loteGeneradoId, imagen_comprobante: imagenBase64 })
-            });
-            const data = await res.json();
-
-            if (res.ok) {
-                resDiv.className = "mt-4 text-center text-sm font-semibold text-emerald-400";
-                resDiv.innerText = "¡Comprobante enviado con éxito! El administrador validará tu pago en BNF pronto.";
-                document.getElementById('seccionSubirComprobante').classList.add('hidden');
-            } else {
-                resDiv.className = "mt-4 text-center text-sm font-semibold text-rose-400";
-                resDiv.innerText = data.error;
-            }
-        }
-
-        cargarSorteos();
-        setInterval(cargarSorteos, 10000); // Actualizar barra cada 10 segundos
-    </script>
+    cargarDatos();
+  </script>
 </body>
 </html>
