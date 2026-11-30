@@ -1,11 +1,17 @@
+import base64
 import io
+import json
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime
 from xml.sax.saxutils import escape
 
+import anthropic
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
+from google import genai
+from google.genai import types
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
@@ -31,6 +37,16 @@ os.makedirs(DATA_DIR, exist_ok=True)
 DB_PATH = os.path.join(DATA_DIR, "facturas.db")
 UPLOAD_FOLDER = os.path.join(DATA_DIR, "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
+CLAUDE_CANDIDATES = [
+    "claude-sonnet-5-5",
+    "claude-sonnet-5.5",
+    "claude-sonnet-4-6",
+    "claude-haiku-4-5-20251001",
+]
 
 
 def get_db():
@@ -70,10 +86,94 @@ def format_gs(valor):
 
 
 def parse_int(val):
-    if not val:
+    if val is None or val == "":
         return 0
+    if isinstance(val, (int, float)):
+        return int(round(val))
     limpio = str(val).replace(".", "").replace(",", "").strip()
     return int(limpio) if limpio.isdigit() else 0
+
+
+def extraer_json_limpio(texto):
+    texto = texto.strip()
+    bloque = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", texto, re.DOTALL)
+    if bloque:
+        texto = bloque.group(1)
+    else:
+        inicio = texto.find("{")
+        fin = texto.rfind("}")
+        if inicio != -1 and fin != -1:
+            texto = texto[inicio : fin + 1]
+    return json.loads(texto)
+
+
+def leer_con_claude(raw_bytes, mime_type, prompt):
+    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    b64_data = base64.standard_b64encode(raw_bytes).decode("utf-8")
+
+    if mime_type == "application/pdf":
+        media_block = {
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": "application/pdf",
+                "data": b64_data,
+            },
+        }
+    else:
+        media_block = {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": mime_type,
+                "data": b64_data,
+            },
+        }
+
+    errores = []
+    for modelo in CLAUDE_CANDIDATES:
+        print(f"[CLAUDE] Probando modelo: {modelo}", flush=True)
+        try:
+            msg = client.messages.create(
+                model=modelo,
+                max_tokens=1024,
+                temperature=0.1,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            media_block,
+                            {"type": "text", "text": prompt},
+                        ],
+                    }
+                ],
+            )
+            print(f"[CLAUDE] OK - Respondió: {modelo}", flush=True)
+            return extraer_json_limpio(msg.content[0].text), modelo
+        except anthropic.NotFoundError as e:
+            print(f"[CLAUDE] 404 (not_found_error) en {modelo}: {e}", flush=True)
+            errores.append(f"{modelo}: 404 not_found_error")
+        except Exception as e:
+            print(f"[CLAUDE] Error en {modelo}: {e}", flush=True)
+            errores.append(f"{modelo}: {e}")
+
+    raise RuntimeError(" | ".join(errores))
+
+
+def leer_con_gemini(raw_bytes, mime_type, prompt):
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[
+            types.Part.from_bytes(data=raw_bytes, mime_type=mime_type),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+    return extraer_json_limpio(response.text)
 
 
 def guardar_archivo(file_storage):
@@ -171,6 +271,97 @@ def index():
 @app.route("/uploads/<path:filename>")
 def uploaded_file(filename):
     return send_from_directory(UPLOAD_FOLDER, filename)
+
+
+@app.route("/api/leer-factura", methods=["POST"])
+def leer_factura():
+    if not ANTHROPIC_API_KEY and not GEMINI_API_KEY:
+        return jsonify({"error": "Falta configurar ANTHROPIC_API_KEY o GEMINI_API_KEY"}), 500
+
+    if "archivo" not in request.files or not request.files["archivo"].filename:
+        return jsonify({"error": "No se recibió ningún archivo"}), 400
+
+    archivo = request.files["archivo"]
+    tipo = request.form.get("tipo", "compra").strip().lower()
+    raw_bytes = archivo.read()
+    ext = os.path.splitext(archivo.filename)[1].lower()
+
+    if ext == ".pdf" or archivo.mimetype == "application/pdf":
+        mime_type = "application/pdf"
+    elif ext == ".png":
+        mime_type = "image/png"
+    elif ext == ".webp":
+        mime_type = "image/webp"
+    else:
+        mime_type = "image/jpeg"
+
+    rol_entidad = (
+        "el EMISOR / PROVEEDOR (quien vende)"
+        if tipo == "compra"
+        else "el CLIENTE / RECEPTOR (a quien se facturó)"
+    )
+
+    prompt = f"""
+    Sos un asistente contable experto en facturas de Paraguay (DNIT / SIFEN / facturas físicas y electrónicas).
+    Analizá el comprobante adjunto y devolvé ÚNICAMENTE un objeto JSON válido (sin texto adicional) con estas claves exactas:
+    {{
+      "fecha": "YYYY-MM-DD (si no se ve, cadena vacía)",
+      "entidad": "Nombre o Razón Social de {rol_entidad}",
+      "ruc": "RUC de {rol_entidad} (ej: 80012345-6)",
+      "nro_factura": "Número de factura (ej: 001-001-0001234)",
+      "gravada_10": 0,
+      "gravada_5": 0,
+      "exenta": 0,
+      "observacion": "Resumen corto del concepto o productos principales (máx. 60 caracteres)"
+    }}
+    Reglas:
+    - Los montos gravada_10, gravada_5 y exenta deben ser números enteros en Guaraníes (sin puntos ni símbolos).
+    - En Paraguay, gravada_10 es el subtotal de la columna 10% (IVA incluido), gravada_5 es el subtotal de la columna 5% (IVA incluido), y exenta es el subtotal de la columna Exentas.
+    - Si la factura solo muestra un total general con IVA 10% sin discriminar, colocá ese total en gravada_10.
+    - No inventes datos que no estén en el documento.
+    """
+
+    datos = None
+    motor_usado = ""
+    ultimo_error = ""
+
+    # 1. Intenta primero con Claude (probando candidatos en orden)
+    if ANTHROPIC_API_KEY:
+        try:
+            datos, modelo_usado = leer_con_claude(raw_bytes, mime_type, prompt)
+            motor_usado = f"Claude ({modelo_usado})"
+        except Exception as e:
+            ultimo_error = f"Claude: {e}"
+
+    # 2. Si Claude no está configurado o falló, usa Gemini como respaldo
+    if datos is None and GEMINI_API_KEY:
+        try:
+            print("[GEMINI] Usando respaldo gemini-2.5-flash", flush=True)
+            datos = leer_con_gemini(raw_bytes, mime_type, prompt)
+            motor_usado = "Gemini (gemini-2.5-flash)"
+        except Exception as e:
+            print(f"[GEMINI] Error: {e}", flush=True)
+            ultimo_error = f"{ultimo_error} | Gemini: {e}".strip(" |")
+
+    if datos is None:
+        return jsonify({"error": f"No se pudo leer el comprobante ({ultimo_error})"}), 500
+
+    return jsonify(
+        {
+            "ok": True,
+            "motor": motor_usado,
+            "datos": {
+                "fecha": str(datos.get("fecha") or "").strip(),
+                "entidad": str(datos.get("entidad") or "").strip(),
+                "ruc": str(datos.get("ruc") or "").strip(),
+                "nro_factura": str(datos.get("nro_factura") or "").strip(),
+                "gravada_10": parse_int(datos.get("gravada_10")),
+                "gravada_5": parse_int(datos.get("gravada_5")),
+                "exenta": parse_int(datos.get("exenta")),
+                "observacion": str(datos.get("observacion") or "").strip(),
+            },
+        }
+    )
 
 
 @app.route("/api/comprobantes", methods=["GET"])
