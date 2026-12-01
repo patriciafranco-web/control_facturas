@@ -43,7 +43,6 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 CLAUDE_CANDIDATES = [
     "claude-sonnet-5-5",
-    "claude-sonnet-5.5",
     "claude-sonnet-4-6",
     "claude-haiku-4-5-20251001",
 ]
@@ -107,6 +106,29 @@ def extraer_json_limpio(texto):
     return json.loads(texto)
 
 
+def preparar_para_ia(raw_bytes, filename, mimetype):
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext == ".pdf" or mimetype == "application/pdf":
+        return raw_bytes, "application/pdf"
+
+    # Convierte cualquier foto del celular a JPEG liviano y con orientación correcta
+    img = Image.open(io.BytesIO(raw_bytes))
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "P", "LA"):
+        fondo = Image.new("RGB", img.size, (255, 255, 255))
+        if img.mode == "P":
+            img = img.convert("RGBA")
+        fondo.paste(img, mask=img.split()[-1] if "A" in img.mode else None)
+        img = fondo
+    else:
+        img = img.convert("RGB")
+
+    img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=85, optimize=True)
+    return out.getvalue(), "image/jpeg"
+
+
 def leer_con_claude(raw_bytes, mime_type, prompt):
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
     b64_data = base64.standard_b64encode(raw_bytes).decode("utf-8")
@@ -137,7 +159,6 @@ def leer_con_claude(raw_bytes, mime_type, prompt):
             msg = client.messages.create(
                 model=modelo,
                 max_tokens=1024,
-                temperature=0.1,
                 messages=[
                     {
                         "role": "user",
@@ -283,17 +304,13 @@ def leer_factura():
 
     archivo = request.files["archivo"]
     tipo = request.form.get("tipo", "compra").strip().lower()
-    raw_bytes = archivo.read()
-    ext = os.path.splitext(archivo.filename)[1].lower()
 
-    if ext == ".pdf" or archivo.mimetype == "application/pdf":
-        mime_type = "application/pdf"
-    elif ext == ".png":
-        mime_type = "image/png"
-    elif ext == ".webp":
-        mime_type = "image/webp"
-    else:
-        mime_type = "image/jpeg"
+    try:
+        raw_bytes, mime_type = preparar_para_ia(
+            archivo.read(), archivo.filename, archivo.mimetype
+        )
+    except Exception as e:
+        return jsonify({"error": f"No se pudo procesar la imagen: {e}"}), 400
 
     rol_entidad = (
         "el EMISOR / PROVEEDOR (quien vende)"
