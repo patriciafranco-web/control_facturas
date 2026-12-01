@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Iniciar Sesión — Control de Facturas</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 18px;
+    }
+    .login-card {
+      width: 100%; max-width: 380px; background: var(--card);
+      border: 1px solid var(--border); border-radius: 14px; padding: 28px;
+    }
+    h1 { margin: 0 0 6px 0; font-size: 1.35rem; text-align: center; }
+    p.sub { margin: 0 0 22px 0; color: var(--muted); font-size: 0.88rem; text-align: center; }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 0.84rem; color: var(--muted); margin-bottom: 5px; }
+    input {
+      width: 100%; background: var(--card-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 0.95rem;
+    }
+    button {
+      width: 100%; background: var(--accent); color: #0b1120; border: none;
+      border-radius: 8px; padding: 11px; font-size: 0.95rem; font-weight: 700; cursor: pointer; margin-top: 6px;
+    }
+    button:hover { opacity: 0.92; }
+    .error {
+      background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5;
+      padding: 10px; border-radius: 8px; font-size: 0.85rem; margin-bottom: 14px; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <h1>Control de Facturas & IVA</h1>
+    <p class="sub">Ingresá con tu usuario y contraseña</p>
+
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+
+    <form method="POST" action="/login">
+      <div class="field">
+        <label>Usuario</label>
+        <input type="text" name="username" required autofocus autocomplete="username" />
+      </div>
+      <div class="field">
+        <label>Contraseña</label>
+        <input type="password" name="password" required autocomplete="current-password" />
+      </div>
+      <button type="submit">Ingresar</button>
+    </form>
+  </div>
+</body>
+</html>
