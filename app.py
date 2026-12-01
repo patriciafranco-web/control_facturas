@@ -24,6 +24,7 @@ from flask import (
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -38,6 +39,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
+
+register_heif_opener()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cambia-esta-clave-secreta-facturas-2026")
@@ -423,7 +426,6 @@ def eliminar_usuario(uid):
         return jsonify({"error": "No podés eliminar tu propio usuario"}), 400
 
     with get_db() as conn:
-        # Eliminar archivos de ese usuario
         files = conn.execute("SELECT imagen FROM comprobantes WHERE usuario_id = ?", (uid,)).fetchall()
         for f in files:
             if f["imagen"]:
@@ -478,6 +480,7 @@ def leer_factura():
             archivo.read(), archivo.filename, archivo.mimetype
         )
     except Exception as e:
+        print(f"[IMG] Error al procesar ({archivo.filename}, {archivo.mimetype}): {e}", flush=True)
         return jsonify({"error": f"No se pudo procesar la imagen: {e}"}), 400
 
     rol_entidad = (
