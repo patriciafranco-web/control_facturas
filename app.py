@@ -24,7 +24,6 @@ from flask import (
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
-from pillow_heif import register_heif_opener
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -40,7 +39,11 @@ from reportlab.platypus import (
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
-register_heif_opener()
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cambia-esta-clave-secreta-facturas-2026")
