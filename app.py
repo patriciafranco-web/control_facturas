@@ -113,13 +113,11 @@ def init_db():
             )
             """
         )
-        # Migración automática si la tabla comprobantes ya existía sin usuario_id
         try:
             conn.execute("ALTER TABLE comprobantes ADD COLUMN usuario_id INTEGER NOT NULL DEFAULT 1")
         except sqlite3.OperationalError:
             pass
 
-        # Crear usuario administrador inicial si no hay usuarios
         existe = conn.execute("SELECT COUNT(*) as c FROM usuarios").fetchone()["c"]
         if existe == 0:
             conn.execute(
@@ -738,7 +736,7 @@ def exportar_pdf():
 
     elementos.append(Paragraph(f"Detalle de Comprobantes ({len(rows_ordenados)})", seccion_style))
     if rows_ordenados:
-        tabla_data = [["Fecha", "Tipo", "Proveedor / Cliente", "N.º Factura", "IVA 10%", "IVA 5%", "Total"]]
+        tabla_data = [["Fecha", "Tipo", "Proveedor / Cliente", "N.º Factura", "Exenta", "IVA 10%", "IVA 5%", "Total"]]
         for r in rows_ordenados:
             tabla_data.append(
                 [
@@ -749,6 +747,7 @@ def exportar_pdf():
                         celda_style,
                     ),
                     r["nro_factura"] or "-",
+                    format_gs(r["exenta"]),
                     format_gs(r["iva_10"]),
                     format_gs(r["iva_5"]),
                     format_gs(r["total"]),
@@ -757,7 +756,7 @@ def exportar_pdf():
 
         t_det = Table(
             tabla_data,
-            colWidths=[2.0 * cm, 1.7 * cm, 5.3 * cm, 2.7 * cm, 2.0 * cm, 1.9 * cm, 2.4 * cm],
+            colWidths=[1.8 * cm, 1.5 * cm, 4.5 * cm, 2.3 * cm, 1.9 * cm, 1.9 * cm, 1.8 * cm, 2.3 * cm],
             repeatRows=1,
         )
         t_det.setStyle(
@@ -766,10 +765,10 @@ def exportar_pdf():
                     ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
                     ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.8),
+                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
                     ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
                     ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    ("ALIGN", (4, 1), (6, -1), "RIGHT"),
+                    ("ALIGN", (4, 1), (7, -1), "RIGHT"),
                     ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
                     ("PADDING", (0, 0), (-1, -1), 4),
                 ]
@@ -819,7 +818,7 @@ def exportar_pdf():
                 ),
                 Paragraph(
                     f"RUC: {escape(r['ruc'] or '-')} &nbsp;|&nbsp; N.º: {escape(r['nro_factura'] or '-')} &nbsp;|&nbsp; "
-                    f"Total: <b>{format_gs(r['total'])}</b> (IVA 10%: {format_gs(r['iva_10'])} | IVA 5%: {format_gs(r['iva_5'])})",
+                    f"Total: <b>{format_gs(r['total'])}</b> (Exenta: {format_gs(r['exenta'])} | IVA 10%: {format_gs(r['iva_10'])} | IVA 5%: {format_gs(r['iva_5'])})",
                     sub_style,
                 ),
             ]
