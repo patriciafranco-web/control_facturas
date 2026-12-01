@@ -6,10 +6,21 @@ import re
 import sqlite3
 import uuid
 from datetime import datetime
+from functools import wraps
 from xml.sax.saxutils import escape
 
 import anthropic
-from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
+from flask import (
+    Flask,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    session,
+    url_for,
+)
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
@@ -26,8 +37,10 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "cambia-esta-clave-secreta-facturas-2026")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB máx. por subida
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -40,6 +53,10 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
+ADMIN_USER = os.environ.get("ADMIN_USER", "patricia").strip().lower()
+ADMIN_PASS = os.environ.get("ADMIN_PASS", "admin123").strip()
+ADMIN_NAME = os.environ.get("ADMIN_NAME", "Patricia").strip()
 
 CLAUDE_CANDIDATES = [
     "claude-sonnet-5-5",
@@ -58,8 +75,21 @@ def init_db():
     with get_db() as conn:
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS usuarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                nombre TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                es_admin INTEGER DEFAULT 0,
+                creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS comprobantes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                usuario_id INTEGER NOT NULL DEFAULT 1,
                 tipo TEXT NOT NULL CHECK(tipo IN ('compra', 'venta')),
                 fecha TEXT NOT NULL,
                 entidad TEXT NOT NULL,
@@ -77,7 +107,40 @@ def init_db():
             )
             """
         )
+        # Migración automática si la tabla comprobantes ya existía sin usuario_id
+        try:
+            conn.execute("ALTER TABLE comprobantes ADD COLUMN usuario_id INTEGER NOT NULL DEFAULT 1")
+        except sqlite3.OperationalError:
+            pass
+
+        # Crear usuario administrador inicial si no hay usuarios
+        existe = conn.execute("SELECT COUNT(*) as c FROM usuarios").fetchone()["c"]
+        if existe == 0:
+            conn.execute(
+                "INSERT INTO usuarios (username, nombre, password_hash, es_admin) VALUES (?, ?, ?, 1)",
+                (ADMIN_USER, ADMIN_NAME, generate_password_hash(ADMIN_PASS)),
+            )
         conn.commit()
+
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user_id" not in session:
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Sesión expirada. Iniciá sesión nuevamente."}), 401
+            return redirect(url_for("login"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+def admin_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user_id" not in session or not session.get("es_admin"):
+            return jsonify({"error": "Acceso solo para administrador"}), 403
+        return f(*args, **kwargs)
+    return decorated
 
 
 def format_gs(valor):
@@ -111,7 +174,6 @@ def preparar_para_ia(raw_bytes, filename, mimetype):
     if ext == ".pdf" or mimetype == "application/pdf":
         return raw_bytes, "application/pdf"
 
-    # Convierte cualquier foto del celular a JPEG liviano y con orientación correcta
     img = Image.open(io.BytesIO(raw_bytes))
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "P", "LA"):
@@ -204,14 +266,12 @@ def guardar_archivo(file_storage):
     ext = os.path.splitext(file_storage.filename)[1].lower()
     base_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
 
-    # Si es PDF, se guarda directamente
     if ext == ".pdf" or file_storage.mimetype == "application/pdf":
         filename = f"{base_name}.pdf"
         filepath = os.path.join(UPLOAD_FOLDER, filename)
         file_storage.save(filepath)
         return filename
 
-    # Si es imagen, se corrige orientación, redimensiona y guarda como JPG
     filename = f"{base_name}.jpg"
     filepath = os.path.join(UPLOAD_FOLDER, filename)
 
@@ -231,9 +291,9 @@ def guardar_archivo(file_storage):
     return filename
 
 
-def obtener_resumen_y_lista(mes=None, tipo="todos"):
-    query = "SELECT * FROM comprobantes WHERE 1=1"
-    params = []
+def obtener_resumen_y_lista(usuario_id, mes=None, tipo="todos"):
+    query = "SELECT * FROM comprobantes WHERE usuario_id = ?"
+    params = [usuario_id]
 
     if mes:
         query += " AND substr(fecha, 1, 7) = ?"
@@ -247,8 +307,8 @@ def obtener_resumen_y_lista(mes=None, tipo="todos"):
     with get_db() as conn:
         rows = [dict(r) for r in conn.execute(query, params).fetchall()]
 
-        kpi_query = "SELECT * FROM comprobantes WHERE 1=1"
-        kpi_params = []
+        kpi_query = "SELECT * FROM comprobantes WHERE usuario_id = ?"
+        kpi_params = [usuario_id]
         if mes:
             kpi_query += " AND substr(fecha, 1, 7) = ?"
             kpi_params.append(mes)
@@ -284,17 +344,125 @@ def obtener_resumen_y_lista(mes=None, tipo="todos"):
     return rows, resumen
 
 
+# --- AUTENTICACIÓN ---
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if "user_id" in session:
+        return redirect(url_for("index"))
+
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+
+        with get_db() as conn:
+            user = conn.execute("SELECT * FROM usuarios WHERE username = ?", (username,)).fetchone()
+
+        if user and check_password_hash(user["password_hash"], password):
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            session["nombre"] = user["nombre"]
+            session["es_admin"] = bool(user["es_admin"])
+            return redirect(url_for("index"))
+        error = "Usuario o contraseña incorrectos"
+
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# --- GESTIÓN DE USUARIOS (SOLO ADMIN) ---
+
+@app.route("/api/usuarios", methods=["GET"])
+@admin_required
+def listar_usuarios():
+    with get_db() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, username, nombre, es_admin, creado_en FROM usuarios ORDER BY id ASC"
+            ).fetchall()
+        ]
+    return jsonify({"usuarios": rows})
+
+
+@app.route("/api/usuarios", methods=["POST"])
+@admin_required
+def crear_usuario():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip().lower()
+    nombre = str(data.get("nombre") or "").strip()
+    password = str(data.get("password") or "").strip()
+    es_admin = 1 if data.get("es_admin") else 0
+
+    if not username or not nombre or len(password) < 4:
+        return jsonify({"error": "Completá nombre, usuario y una contraseña de al menos 4 caracteres"}), 400
+
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO usuarios (username, nombre, password_hash, es_admin) VALUES (?, ?, ?, ?)",
+                (username, nombre, generate_password_hash(password), es_admin),
+            )
+            conn.commit()
+    except sqlite3.IntegrityError:
+        return jsonify({"error": "Ese nombre de usuario ya existe"}), 400
+
+    return jsonify({"ok": True}), 201
+
+
+@app.route("/api/usuarios/<int:uid>", methods=["DELETE"])
+@admin_required
+def eliminar_usuario(uid):
+    if uid == session["user_id"]:
+        return jsonify({"error": "No podés eliminar tu propio usuario"}), 400
+
+    with get_db() as conn:
+        # Eliminar archivos de ese usuario
+        files = conn.execute("SELECT imagen FROM comprobantes WHERE usuario_id = ?", (uid,)).fetchall()
+        for f in files:
+            if f["imagen"]:
+                ruta = os.path.join(UPLOAD_FOLDER, f["imagen"])
+                if os.path.exists(ruta):
+                    os.remove(ruta)
+        conn.execute("DELETE FROM comprobantes WHERE usuario_id = ?", (uid,))
+        conn.execute("DELETE FROM usuarios WHERE id = ?", (uid,))
+        conn.commit()
+    return jsonify({"ok": True})
+
+
+# --- APP PRINCIPAL ---
+
 @app.route("/")
+@login_required
 def index():
-    return render_template("index.html")
+    return render_template(
+        "index.html",
+        usuario_nombre=session.get("nombre", ""),
+        es_admin=session.get("es_admin", False),
+    )
 
 
 @app.route("/uploads/<path:filename>")
+@login_required
 def uploaded_file(filename):
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id FROM comprobantes WHERE imagen = ? AND usuario_id = ?",
+            (filename, session["user_id"]),
+        ).fetchone()
+    if not row:
+        return "No autorizado", 403
     return send_from_directory(UPLOAD_FOLDER, filename)
 
 
 @app.route("/api/leer-factura", methods=["POST"])
+@login_required
 def leer_factura():
     if not ANTHROPIC_API_KEY and not GEMINI_API_KEY:
         return jsonify({"error": "Falta configurar ANTHROPIC_API_KEY o GEMINI_API_KEY"}), 500
@@ -342,7 +510,6 @@ def leer_factura():
     motor_usado = ""
     ultimo_error = ""
 
-    # 1. Intenta primero con Claude (probando candidatos en orden)
     if ANTHROPIC_API_KEY:
         try:
             datos, modelo_usado = leer_con_claude(raw_bytes, mime_type, prompt)
@@ -350,7 +517,6 @@ def leer_factura():
         except Exception as e:
             ultimo_error = f"Claude: {e}"
 
-    # 2. Si Claude no está configurado o falló, usa Gemini como respaldo
     if datos is None and GEMINI_API_KEY:
         try:
             print("[GEMINI] Usando respaldo gemini-2.5-flash", flush=True)
@@ -382,14 +548,16 @@ def leer_factura():
 
 
 @app.route("/api/comprobantes", methods=["GET"])
+@login_required
 def listar_comprobantes():
     mes = request.args.get("mes", "").strip()
     tipo = request.args.get("tipo", "todos").strip()
-    rows, resumen = obtener_resumen_y_lista(mes or None, tipo)
+    rows, resumen = obtener_resumen_y_lista(session["user_id"], mes or None, tipo)
     return jsonify({"comprobantes": rows, "resumen": resumen})
 
 
 @app.route("/api/comprobantes", methods=["POST"])
+@login_required
 def crear_comprobante():
     tipo = request.form.get("tipo", "compra").strip().lower()
     if tipo not in ("compra", "venta"):
@@ -412,7 +580,6 @@ def crear_comprobante():
     if total <= 0:
         return jsonify({"error": "El monto total debe ser mayor a 0"}), 400
 
-    # Cálculo estándar de IVA incluido en Paraguay
     iva_10 = round(g10 / 11) if g10 > 0 else 0
     iva_5 = round(g5 / 21) if g5 > 0 else 0
 
@@ -427,10 +594,25 @@ def crear_comprobante():
         cur = conn.execute(
             """
             INSERT INTO comprobantes
-            (tipo, fecha, entidad, ruc, nro_factura, gravada_10, gravada_5, exenta, iva_10, iva_5, total, observacion, imagen)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (usuario_id, tipo, fecha, entidad, ruc, nro_factura, gravada_10, gravada_5, exenta, iva_10, iva_5, total, observacion, imagen)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (tipo, fecha, entidad, ruc, nro_factura, g10, g5, exenta, iva_10, iva_5, total, observacion, archivo_nombre),
+            (
+                session["user_id"],
+                tipo,
+                fecha,
+                entidad,
+                ruc,
+                nro_factura,
+                g10,
+                g5,
+                exenta,
+                iva_10,
+                iva_5,
+                total,
+                observacion,
+                archivo_nombre,
+            ),
         )
         conn.commit()
         nuevo_id = cur.lastrowid
@@ -439,25 +621,33 @@ def crear_comprobante():
 
 
 @app.route("/api/comprobantes/<int:comp_id>", methods=["DELETE"])
+@login_required
 def eliminar_comprobante(comp_id):
     with get_db() as conn:
-        row = conn.execute("SELECT imagen FROM comprobantes WHERE id = ?", (comp_id,)).fetchone()
+        row = conn.execute(
+            "SELECT imagen FROM comprobantes WHERE id = ? AND usuario_id = ?",
+            (comp_id, session["user_id"]),
+        ).fetchone()
         if not row:
             return jsonify({"error": "No encontrado"}), 404
         if row["imagen"]:
             ruta = os.path.join(UPLOAD_FOLDER, row["imagen"])
             if os.path.exists(ruta):
                 os.remove(ruta)
-        conn.execute("DELETE FROM comprobantes WHERE id = ?", (comp_id,))
+        conn.execute(
+            "DELETE FROM comprobantes WHERE id = ? AND usuario_id = ?",
+            (comp_id, session["user_id"]),
+        )
         conn.commit()
     return jsonify({"ok": True})
 
 
 @app.route("/exportar-pdf")
+@login_required
 def exportar_pdf():
     mes = request.args.get("mes", "").strip()
     tipo = request.args.get("tipo", "todos").strip()
-    rows, resumen = obtener_resumen_y_lista(mes or None, tipo)
+    rows, resumen = obtener_resumen_y_lista(session["user_id"], mes or None, tipo)
     rows_ordenados = sorted(rows, key=lambda x: (x["fecha"], x["id"]))
 
     buffer = io.BytesIO()
@@ -503,8 +693,9 @@ def exportar_pdf():
     elementos = []
     periodo_txt = mes if mes else "Histórico completo"
     filtro_txt = {"todos": "Compras y Ventas", "compra": "Solo Compras", "venta": "Solo Ventas"}.get(tipo, "Todos")
+    perfil_txt = session.get("nombre", "")
 
-    elementos.append(Paragraph("Reporte de Comprobantes e IVA", titulo_style))
+    elementos.append(Paragraph(f"Reporte de Comprobantes e IVA — {escape(perfil_txt)}", titulo_style))
     elementos.append(
         Paragraph(
             f"Período: <b>{escape(periodo_txt)}</b> &nbsp;|&nbsp; Filtro: <b>{escape(filtro_txt)}</b> &nbsp;|&nbsp; Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}",
@@ -582,7 +773,6 @@ def exportar_pdf():
     else:
         elementos.append(Paragraph("No hay comprobantes registrados para este período.", sub_style))
 
-    # 1. Construir PDF base (carátula + resumen + tabla)
     doc.build(elementos)
     buffer.seek(0)
 
@@ -590,7 +780,6 @@ def exportar_pdf():
     for page in PdfReader(buffer).pages:
         writer.add_page(page)
 
-    # 2. Adjuntar imágenes y PDFs en orden cronológico
     con_archivo = [
         r for r in rows_ordenados
         if r["imagen"] and os.path.exists(os.path.join(UPLOAD_FOLDER, r["imagen"]))
@@ -643,7 +832,7 @@ def exportar_pdf():
     writer.write(final_buffer)
     final_buffer.seek(0)
 
-    nombre_pdf = f"Facturas_{mes or 'historico'}_{tipo}.pdf"
+    nombre_pdf = f"Facturas_{session.get('username', 'perfil')}_{mes or 'historico'}_{tipo}.pdf"
     return send_file(final_buffer, as_attachment=True, download_name=nombre_pdf, mimetype="application/pdf")
 
 
