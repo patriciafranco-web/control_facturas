@@ -26,7 +26,8 @@
       gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
     }
     header h1 { margin: 0; font-size: 1.4rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .user-tag { font-size: 0.82rem; color: var(--muted); margin-top: 3px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
     input, select, button {
       background: var(--card-2); color: var(--text); border: 1px solid var(--border);
@@ -38,6 +39,7 @@
     .btn-green { background: var(--green); color: #052e16; border: none; }
     .btn-danger { background: transparent; color: var(--red); border: 1px solid var(--red); padding: 5px 9px; font-size: 0.8rem; }
     .btn-outline { background: transparent; border: 1px solid var(--accent); color: var(--accent); }
+    .btn-muted { background: var(--card-2); border: 1px solid var(--border); color: var(--text); }
 
     .kpis {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -70,12 +72,7 @@
       padding: 12px;
       margin-bottom: 14px;
     }
-    .ai-status {
-      font-size: 0.82rem;
-      margin-top: 8px;
-      color: var(--accent);
-      min-height: 18px;
-    }
+    .ai-status { font-size: 0.82rem; margin-top: 8px; color: var(--accent); min-height: 18px; }
 
     .field { margin-bottom: 11px; }
     .field label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
@@ -109,7 +106,7 @@
     .modal.open { display: flex; }
     .modal-content {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      max-width: 90vw; max-height: 90vh; padding: 14px; text-align: center;
+      max-width: 90vw; max-height: 90vh; padding: 18px; overflow-y: auto;
     }
     .modal-content img { max-width: 100%; max-height: 76vh; border-radius: 8px; }
   </style>
@@ -119,11 +116,16 @@
     <header>
       <div>
         <h1>Control de Facturas & IVA</h1>
+        <div class="user-tag">Perfil activo: <b style="color:var(--text);">{{ usuario_nombre }}</b></div>
       </div>
       <div class="controls">
         <input type="month" id="filtroMes" />
         <button class="btn-outline" onclick="descargarPDF('compra')">PDF Compras</button>
         <button class="btn-primary" onclick="descargarPDF('todos')">PDF Completo</button>
+        {% if es_admin %}
+          <button class="btn-muted" onclick="abrirModalUsuarios()">Usuarios</button>
+        {% endif %}
+        <button class="btn-danger" style="padding: 9px 12px; font-size: 0.88rem;" onclick="window.location.href='/logout'">Salir</button>
       </div>
     </header>
 
@@ -254,13 +256,45 @@
 
   <!-- Modal vista previa foto -->
   <div class="modal" id="modalImg" onclick="cerrarModal()">
-    <div class="modal-content" onclick="event.stopPropagation()">
+    <div class="modal-content" style="text-align:center;" onclick="event.stopPropagation()">
       <img id="imgPreview" src="" alt="Factura" />
       <div style="margin-top: 10px;">
         <button class="btn-primary" onclick="cerrarModal()">Cerrar</button>
       </div>
     </div>
   </div>
+
+  <!-- Modal Gestión de Usuarios (Admin) -->
+  {% if es_admin %}
+  <div class="modal" id="modalUsuarios" onclick="cerrarModalUsuarios()">
+    <div class="modal-content" style="width: 100%; max-width: 520px;" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h2 style="margin:0; font-size:1.15rem;">Perfiles independientes</h2>
+        <button class="btn-muted" style="padding:5px 10px;" onclick="cerrarModalUsuarios()">✕</button>
+      </div>
+
+      <form id="formUsuario" style="margin-bottom:16px; padding-bottom:14px; border-bottom:1px solid var(--border);">
+        <div class="grid-2">
+          <div class="field">
+            <label>Nombre del perfil</label>
+            <input type="text" id="uNombre" required placeholder="Ej: Juegos Patri / Edgar" />
+          </div>
+          <div class="field">
+            <label>Usuario para login</label>
+            <input type="text" id="uUsername" required placeholder="ej: edgar" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Contraseña</label>
+          <input type="password" id="uPassword" required minlength="4" placeholder="Mínimo 4 caracteres" />
+        </div>
+        <button type="submit" class="btn-primary" style="width:100%;">Crear Perfil</button>
+      </form>
+
+      <div id="listaUsuarios"></div>
+    </div>
+  </div>
+  {% endif %}
 
   <script>
     let comprobantesCache = [];
@@ -345,6 +379,7 @@
     async function cargarDatos() {
       const mes = document.getElementById("filtroMes").value;
       const res = await fetch(`/api/comprobantes?mes=${encodeURIComponent(mes)}&tipo=${tabActual}`);
+      if (res.status === 401) { window.location.href = "/login"; return; }
       const data = await res.json();
       comprobantesCache = data.comprobantes;
 
@@ -454,6 +489,58 @@
     function descargarPDF(tipo) {
       const mes = document.getElementById("filtroMes").value;
       window.location.href = `/exportar-pdf?mes=${encodeURIComponent(mes)}&tipo=${tipo}`;
+    }
+
+    // --- Gestión de Usuarios (Admin) ---
+    async function abrirModalUsuarios() {
+      document.getElementById("modalUsuarios").classList.add("open");
+      await cargarUsuarios();
+    }
+
+    function cerrarModalUsuarios() {
+      document.getElementById("modalUsuarios").classList.remove("open");
+    }
+
+    async function cargarUsuarios() {
+      const res = await fetch("/api/usuarios");
+      const data = await res.json();
+      const cont = document.getElementById("listaUsuarios");
+      cont.innerHTML = data.usuarios.map((u) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border);">
+          <div>
+            <b>${esc(u.nombre)}</b> <small style="color:var(--muted);">(@${esc(u.username)})</small>
+            ${u.es_admin ? `<span class="badge b-venta" style="margin-left:6px;">Admin</span>` : ""}
+          </div>
+          ${!u.es_admin ? `<button class="btn-danger" onclick="eliminarUsuario(${u.id})">Eliminar</button>` : ""}
+        </div>
+      `).join("");
+    }
+
+    const formU = document.getElementById("formUsuario");
+    if (formU) {
+      formU.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await fetch("/api/usuarios", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nombre: document.getElementById("uNombre").value,
+            username: document.getElementById("uUsername").value,
+            password: document.getElementById("uPassword").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) { alert(data.error || "Error al crear usuario"); return; }
+        formU.reset();
+        cargarUsuarios();
+      });
+    }
+
+    async function eliminarUsuario(id) {
+      if (!confirm("¿Eliminar este perfil y TODAS sus facturas?")) return;
+      const res = await fetch(`/api/usuarios/${id}`, { method: "DELETE" });
+      if (!res.ok) { const d = await res.json(); alert(d.error || "Error"); return; }
+      cargarUsuarios();
     }
 
     cargarDatos();
