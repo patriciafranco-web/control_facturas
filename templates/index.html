@@ -120,6 +120,7 @@
       </div>
       <div class="controls">
         <input type="month" id="filtroMes" />
+        <button class="btn-muted" onclick="verTodosLosMeses()">Todos los meses</button>
         <button class="btn-outline" onclick="descargarPDF('compra')">PDF Compras</button>
         <button class="btn-primary" onclick="descargarPDF('todos')">PDF Completo</button>
         {% if es_admin %}
@@ -241,6 +242,7 @@
                 <th>Fecha</th>
                 <th>Tipo</th>
                 <th>Proveedor / Cliente</th>
+                <th class="num">Exenta</th>
                 <th class="num">IVA</th>
                 <th class="num">Total</th>
                 <th>Archivo</th>
@@ -311,6 +313,11 @@
     document.getElementById("filtroMes").value = `${yyyy}-${mm}`;
 
     document.getElementById("filtroMes").addEventListener("change", cargarDatos);
+
+    function verTodosLosMeses() {
+      document.getElementById("filtroMes").value = "";
+      cargarDatos();
+    }
 
     function setTipo(tipo) {
       document.getElementById("tipoInput").value = tipo;
@@ -417,7 +424,7 @@
 
       const tbody = document.getElementById("tbodyComprobantes");
       if (!filtrados.length) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--muted); padding:24px;">Sin comprobantes en este período.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--muted); padding:24px;">Sin comprobantes en este período.</td></tr>`;
         return;
       }
 
@@ -444,7 +451,8 @@
               <b>${esc(c.entidad)}</b><br/>
               <small style="color:var(--muted);">${esc(c.nro_factura || "Sin n.º")} ${c.ruc ? "· RUC " + esc(c.ruc) : ""}</small>
             </td>
-            <td class="num" style="color:var(--muted);">${gs(ivaTotal)}</td>
+            <td class="num" style="color:var(--muted);">${c.exenta > 0 ? gs(c.exenta) : "—"}</td>
+            <td class="num" style="color:var(--muted);">${ivaTotal > 0 ? gs(ivaTotal) : "—"}</td>
             <td class="num"><b>${gs(c.total)}</b></td>
             <td>${btnArchivo}</td>
             <td><button class="btn-danger" onclick="eliminar(${c.id})">✕</button></td>
@@ -456,12 +464,19 @@
     document.getElementById("formComprobante").addEventListener("submit", async (e) => {
       e.preventDefault();
       const formData = new FormData(e.target);
+      const fechaGuardada = formData.get("fecha") || "";
       const res = await fetch("/api/comprobantes", { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) {
         alert(data.error || "Error al guardar");
         return;
       }
+
+      const filtroMesEl = document.getElementById("filtroMes");
+      if (filtroMesEl.value && fechaGuardada.length >= 7) {
+        filtroMesEl.value = fechaGuardada.slice(0, 7);
+      }
+
       e.target.reset();
       document.getElementById("fechaInput").value = `${yyyy}-${mm}-${dd}`;
       setTipo(formData.get("tipo"));
